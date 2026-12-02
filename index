@@ -1,1200 +1,533 @@
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>THI ĐUA CÁC CHI ĐOÀN, NĂM HỌC 2026 - 2027 | THPT PHẠM NGŨ LÃO</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+/**
+ * HỆ THỐNG THI ĐUA CÁC CHI ĐOÀN - NĂM HỌC 2026 - 2027 (V4.0)
+ * Đơn vị: BCH Đoàn trường THPT Phạm Ngũ Lão - Hải Phòng
+ * Quy định: Số 02-QĐ/ĐTN-THPT.PNL ngày 20/10/2026
+ * Tính năng mới: Chuyển đổi tự động dữ liệu mẫu cũ & Nhận dữ liệu Import từ Excel
+ */
 
-  <style>
-    :root {
-      --bg-mesh: radial-gradient(at 0% 0%, #e0f2fe 0px, transparent 52%),
-                 radial-gradient(at 100% 0%, #fef3c7 0px, transparent 52%),
-                 radial-gradient(at 100% 100%, #dcfce7 0px, transparent 52%),
-                 #f1f5f9;
+const ADMIN_PASS = "PNL2026"; // Đổi mật khẩu quản trị tại đây
+
+const CLASSES = [
+  "A1","A2","A3","A4","A5","A6","A7","A8","A9","A10","A11","A12",
+  "B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11","B12","B13",
+  "C1","C2","C3","C4","C5","C6","C7","C8","C9","C10","C11","C12","C13","C14"
+];
+
+const SCHOOL_MONTHS = [
+  "T09_2026", "T10_2026", "T11_2026", "T12_2026",
+  "T01_2027", "T02_2027", "T03_2027", "T04_2027", "T05_2027"
+];
+
+function doGet(e) {
+  const action = (e && e.parameter && e.parameter.action) || "getMonth";
+  const month = (e && e.parameter && e.parameter.month) || "T11_2026";
+
+  try {
+    if (action === "getMonth") {
+      return jsonResponse({ status: "success", data: getMonthData(month) });
+    }
+    if (action === "getSummary") {
+      const term = (e && e.parameter && e.parameter.term) || "YEAR";
+      return jsonResponse({ status: "success", data: getTermSummary(term) });
+    }
+    if (action === "initSchoolYear") {
+      SCHOOL_MONTHS.forEach(m => getOrCreateMonthSheet(m));
+      return jsonResponse({ status: "success", message: "Đã khởi tạo đủ 9 tháng năm học 2026-2027!" });
+    }
+    return jsonResponse({ status: "error", message: "Hành động không hợp lệ." });
+  } catch (err) {
+    return jsonResponse({ status: "error", message: err.toString() });
+  }
+}
+
+function doPost(e) {
+  try {
+    const payload = JSON.parse(e.postData.contents);
+    if (payload.password !== ADMIN_PASS) {
+      return jsonResponse({ status: "error", message: "Mật khẩu quản trị không chính xác!" });
     }
 
-    body {
-      font-family: 'Be Vietnam Pro', sans-serif;
-      background: var(--bg-mesh);
-      background-attachment: fixed;
-      color: #0f172a;
-      -webkit-tap-highlight-color: transparent;
+    if (payload.action === "verify") {
+      return jsonResponse({ status: "success", message: "Xác thực quản trị viên thành công!" });
     }
 
-    input, select, textarea { font-size: 16px !important; }
-    @media (min-width: 768px) {
-      input, select, textarea { font-size: 13px !important; }
+    if (payload.action === "saveData") {
+      const result = saveMonthData(
+        payload.month,
+        payload.hasExtracurricular,
+        payload.records,
+        payload.logs || []
+      );
+      return jsonResponse({ status: "success", data: result });
     }
 
-    .card-3d {
-      background: rgba(255, 255, 255, 0.9);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid rgba(255, 255, 255, 0.95);
-      border-radius: 22px;
-      box-shadow:
-        0 12px 28px -6px rgba(15, 23, 42, 0.08),
-        0 4px 10px -2px rgba(15, 23, 42, 0.04),
-        inset 0 2px 3px rgba(255, 255, 255, 0.92);
-      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    if (payload.action === "migrateLegacy") {
+      const targetMonth = payload.month || "T11_2026";
+      const result = migrateLegacySheetsToMonth(targetMonth);
+      return jsonResponse({ status: "success", data: result });
     }
 
-    .btn-3d-blue {
-      background: linear-gradient(135deg, #0284c7, #004494);
-      color: #fff;
-      border-radius: 14px;
-      font-weight: 700;
-      box-shadow: 0 4px 0 #002d62, 0 8px 16px rgba(2, 132, 199, 0.25);
-      transition: all 0.15s ease;
-    }
-    .btn-3d-blue:active { transform: translateY(3px); box-shadow: 0 1px 0 #002d62; }
+    return jsonResponse({ status: "error", message: "Action POST không hỗ trợ." });
+  } catch (err) {
+    return jsonResponse({ status: "error", message: err.toString() });
+  }
+}
 
-    .btn-3d-amber {
-      background: linear-gradient(135deg, #f59e0b, #b45309);
-      color: #fff;
-      border-radius: 14px;
-      font-weight: 700;
-      box-shadow: 0 4px 0 #78350f, 0 8px 16px rgba(217, 119, 6, 0.25);
-      transition: all 0.15s ease;
-    }
-    .btn-3d-amber:active { transform: translateY(3px); box-shadow: 0 1px 0 #78350f; }
+function jsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
 
-    .btn-3d-emerald {
-      background: linear-gradient(135deg, #10b981, #047857);
-      color: #fff;
-      border-radius: 14px;
-      font-weight: 700;
-      box-shadow: 0 4px 0 #064e3b, 0 8px 16px rgba(16, 185, 129, 0.25);
-      transition: all 0.15s ease;
-    }
-    .btn-3d-emerald:active { transform: translateY(3px); box-shadow: 0 1px 0 #064e3b; }
+/**
+ * HÀM TỰ ĐỘNG CHUYỂN DỮ LIỆU TỪ 6 SHEET MẪU CŨ SANG SHEET THÁNG CHUẨN (VD: T11_2026)
+ * Có thể chạy trực tiếp trong Apps Script hoặc bấm nút trên Web Admin
+ */
+function migrateLegacySheetsToMonth(targetMonth = "T11_2026") {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const nnSheet = ss.getSheetByName("ne nep");
+  const htSheet = ss.getSheetByName("hoc tap") || ss.getSheetByName("hoc tap ");
+  const hdnkSheet = ss.getSheetByName("HĐNK");
+  const thuongSheet = ss.getSheetByName("Điểm thưởng");
+  const tongHopSheet = ss.getSheetByName("bang tong hop diem") || ss.getSheetByName("bang tong hop diem ");
 
-    .podium-1 { background: linear-gradient(145deg, #fffbeb, #fef3c7); border: 2px solid #f59e0b; }
-    .podium-2 { background: linear-gradient(145deg, #f8fafc, #e2e8f0); border: 2px solid #94a3b8; }
-    .podium-3 { background: linear-gradient(145deg, #fff7ed, #ffedd5); border: 2px solid #ea580c; }
+  if (!nnSheet && !htSheet) {
+    throw new Error("Không tìm thấy các sheet mẫu cũ ('ne nep', 'hoc tap') trong file này!");
+  }
 
-    .tab-pill { transition: all 0.2s ease; }
-    .tab-pill.active {
-      background: linear-gradient(135deg, #0284c7, #004494);
-      color: #ffffff;
-      box-shadow: 0 6px 15px -3px rgba(2, 132, 199, 0.45);
-    }
+  const nnData = nnSheet ? nnSheet.getDataRange().getValues() : [];
+  const htData = htSheet ? htSheet.getDataRange().getValues() : [];
+  const hdnkData = hdnkSheet ? hdnkSheet.getDataRange().getValues() : [];
+  const thuongData = thuongSheet ? thuongSheet.getDataRange().getValues() : [];
+  const thData = tongHopSheet ? tongHopSheet.getDataRange().getValues() : [];
 
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  const targetSheet = getOrCreateMonthSheet(targetMonth);
 
-    @media print {
-      @page { size: A4 landscape; margin: 10mm 12mm; }
-      body { background: #fff !important; color: #000 !important; font-family: "Times New Roman", serif !important; }
-      .no-print { display: none !important; }
-      #print-area { display: block !important; width: 100% !important; }
-      table.print-table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
-      table.print-table th, table.print-table td { border: 1px solid #000 !important; padding: 3px 4px !important; text-align: center; }
-      table.print-table th { background-color: #f0f0f0 !important; -webkit-print-color-adjust: exact; font-weight: bold; }
-      .underline-2-3 { width: 66%; height: 1px; background: #000; margin: 2px auto 0 auto; }
-    }
-  </style>
-</head>
-<body class="min-h-screen pb-16">
-
-  <!-- HEADER -->
-  <header class="no-print sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-slate-200/80 shadow-sm">
-    <div class="max-w-7xl mx-auto px-3 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-2.5">
-        <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-800 flex items-center justify-center text-white shadow-lg shadow-blue-500/30 shrink-0">
-          <i class="fa-solid fa-trophy text-lg sm:text-xl text-amber-300"></i>
-        </div>
-        <div>
-          <p class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-sky-700">BCH ĐOÀN TRƯỜNG THPT PHẠM NGŨ LÃO</p>
-          <h1 class="text-sm sm:text-xl font-black text-slate-900 tracking-tight leading-tight">
-            THI ĐUA CÁC CHI ĐOÀN, NĂM HỌC <span class="text-amber-600">2026 - 2027</span>
-          </h1>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <div class="relative">
-          <select id="monthSelector" onchange="handleMonthChange()" class="appearance-none bg-sky-50 border-2 border-sky-200 text-sky-900 font-bold rounded-xl pl-3 pr-8 py-1.5 sm:py-2 focus:outline-none focus:border-sky-500">
-            <optgroup label="Học kỳ I (2026)">
-              <option value="T09_2026">Tháng 09/2026</option>
-              <option value="T10_2026">Tháng 10/2026</option>
-              <option value="T11_2026" selected>Tháng 11/2026</option>
-              <option value="T12_2026">Tháng 12/2026</option>
-            </optgroup>
-            <optgroup label="Học kỳ II (2027)">
-              <option value="T01_2027">Tháng 01/2027</option>
-              <option value="T02_2027">Tháng 02/2027</option>
-              <option value="T03_2027">Tháng 03/2027</option>
-              <option value="T04_2027">Tháng 04/2027</option>
-              <option value="T05_2027">Tháng 05/2027</option>
-            </optgroup>
-          </select>
-          <i class="fa-solid fa-chevron-down text-xs text-sky-700 absolute right-3 top-3 pointer-events-none"></i>
-        </div>
-
-        <div id="adminExportToolbar" class="hidden items-center gap-1.5">
-          <button type="button" onclick="exportExcelFile()" class="btn-3d-emerald px-3 py-2 text-xs flex items-center gap-1.5">
-            <i class="fa-solid fa-file-excel"></i> <span class="hidden md:inline">Xuất Excel</span>
-          </button>
-          <button type="button" onclick="openPrintPreview()" class="btn-3d-blue px-3 py-2 text-xs flex items-center gap-1.5">
-            <i class="fa-solid fa-file-pdf"></i> <span class="hidden md:inline">PDF A4</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div class="max-w-7xl mx-auto px-3 sm:px-5 pb-2.5 overflow-x-auto no-scrollbar">
-      <div class="inline-flex bg-slate-200/80 p-1 rounded-2xl gap-1 min-w-full sm:min-w-0">
-        <button type="button" onclick="switchTab('ranking')" id="tab-ranking" class="tab-pill active flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 whitespace-nowrap">
-          <i class="fa-solid fa-ranking-star"></i> Bảng Tổng Hợp
-        </button>
-        <button type="button" onclick="switchTab('summary')" id="tab-summary" class="tab-pill flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5 whitespace-nowrap">
-          <i class="fa-solid fa-award"></i> Xét Danh Hiệu
-        </button>
-        <button type="button" onclick="switchTab('rules')" id="tab-rules" class="tab-pill flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5 whitespace-nowrap">
-          <i class="fa-solid fa-book-open"></i> Quy Định
-        </button>
-        <button type="button" onclick="switchTab('admin')" id="tab-admin" class="tab-pill flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5 whitespace-nowrap">
-          <i class="fa-solid fa-shield-halved text-amber-500"></i> <span id="adminTabLabel">Quản Trị</span>
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <!-- LOADER -->
-  <div id="loader" class="no-print fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm hidden items-center justify-center">
-    <div class="bg-white p-6 rounded-3xl shadow-2xl flex flex-col items-center gap-3">
-      <div class="w-12 h-12 border-4 border-sky-200 border-t-sky-600 rounded-full animate-spin"></div>
-      <p class="font-bold text-sm text-slate-700" id="loaderText">Đang đồng bộ dữ liệu...</p>
-    </div>
-  </div>
-
-  <!-- MAIN -->
-  <main class="no-print max-w-7xl mx-auto px-3 sm:px-5 pt-4 space-y-5">
-
-    <!-- TAB 1: BẢNG TỔNG HỢP (GVCN & HỌC SINH CHỈ XEM) -->
-    <section id="view-ranking" class="space-y-5">
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 items-end" id="podiumContainer"></div>
-
-      <div class="card-3d p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div class="relative flex-1">
-          <i class="fa-solid fa-magnifying-glass text-slate-400 absolute left-3.5 top-3.5 text-sm"></i>
-          <input type="text" id="searchClassInput" onkeyup="renderRankingTable()" placeholder="Tìm nhanh chi đoàn (VD: A1, B5, C10)..." class="w-full pl-10 pr-4 py-2 bg-slate-100/80 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:bg-white focus:border-sky-500">
-        </div>
-
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <button type="button" onclick="setBlockFilter('ALL', this)" class="block-filter px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white whitespace-nowrap">Tất cả (39)</button>
-          <button type="button" onclick="setBlockFilter('12', this)" class="block-filter px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 whitespace-nowrap">Khối 12 (A)</button>
-          <button type="button" onclick="setBlockFilter('11', this)" class="block-filter px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 whitespace-nowrap">Khối 11 (B)</button>
-          <button type="button" onclick="setBlockFilter('10', this)" class="block-filter px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 whitespace-nowrap">Khối 10 (C)</button>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600 font-medium">
-        <div id="formulaBadge" class="flex items-center gap-1.5 bg-white/90 px-3 py-1.5 rounded-full border border-slate-200 shadow-sm"></div>
-        <div class="flex items-center gap-3">
-          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span> Top 1–5: Tuyên dương</span>
-          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span> Top 37–39: Phê bình</span>
-        </div>
-      </div>
-
-      <div class="card-3d overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="bg-slate-900 text-white text-[10px] sm:text-[11px] uppercase tracking-wider">
-                <th class="py-3 px-2 sm:px-3 text-center">Hạng</th>
-                <th class="py-3 px-2 sm:px-3">Chi đoàn</th>
-                <th class="py-3 px-2 text-center">HT<span class="hidden sm:inline"> (×2)</span></th>
-                <th class="py-3 px-2 text-center">NN</th>
-                <th class="py-3 px-2 text-center hidden sm:table-cell">HĐNK</th>
-                <th class="py-3 px-2 text-center">Thưởng</th>
-                <th class="py-3 px-2 sm:px-3 text-center bg-sky-900">Tổng điểm</th>
-                <th class="py-3 px-2 text-center">± Hạng</th>
-              </tr>
-            </thead>
-            <tbody id="rankingTableBody" class="divide-y divide-slate-100 text-xs sm:text-sm font-medium"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: XÉT DANH HIỆU HỌC KỲ & CẢ NĂM -->
-    <section id="view-summary" class="hidden space-y-4">
-      <div class="card-3d p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-        <div>
-          <h2 class="text-base sm:text-lg font-black text-slate-900">XÉT DANH HIỆU THI ĐUA NĂM HỌC 2026 - 2027</h2>
-          <p class="text-xs text-slate-500 mt-0.5">Cơ cấu QĐ 02: <b>09 lớp Xuất sắc</b> & <b>12 lớp Tiên tiến</b> (Tự động đôn hạng khi có vi phạm Mục C).</p>
-        </div>
-        <div class="flex gap-1.5 w-full sm:w-auto">
-          <button type="button" onclick="loadSummary('HK1')" id="btn-HK1" class="sum-btn flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">Học kỳ I</button>
-          <button type="button" onclick="loadSummary('HK2')" id="btn-HK2" class="sum-btn flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">Học kỳ II</button>
-          <button type="button" onclick="loadSummary('YEAR')" id="btn-YEAR" class="sum-btn flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white">Cả năm</button>
-        </div>
-      </div>
-
-      <div class="card-3d overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="bg-slate-900 text-white text-[10px] sm:text-[11px] uppercase">
-                <th class="py-3 px-2.5 text-center">Hạng</th>
-                <th class="py-3 px-2.5">Chi đoàn</th>
-                <th class="py-3 px-2 text-center">HK I</th>
-                <th class="py-3 px-2 text-center">HK II</th>
-                <th class="py-3 px-2.5 text-center bg-sky-900">Tổng kết</th>
-                <th class="py-3 px-3">Danh Hiệu Đạt Được</th>
-              </tr>
-            </thead>
-            <tbody id="summaryTableBody" class="divide-y divide-slate-100 text-xs sm:text-sm"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: QUY ĐỊNH QĐ-02 -->
-    <section id="view-rules" class="hidden space-y-4">
-      <div class="card-3d p-5 space-y-4">
-        <div class="border-b border-slate-200 pb-3">
-          <span class="bg-sky-100 text-sky-800 text-xs font-bold px-3 py-1 rounded-full">Số: 02-QĐ/ĐTN-THPT.PNL</span>
-          <h2 class="text-base sm:text-lg font-black text-slate-900 mt-2">QUY ĐỊNH CHẤM ĐIỂM THI ĐUA NĂM HỌC 2026 – 2027</h2>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed">
-          <div class="bg-sky-50/80 p-4 rounded-2xl border border-sky-100 space-y-2">
-            <h3 class="font-bold text-sky-900 text-sm"><i class="fa-solid fa-square-root-variable mr-1.5"></i>1. Công thức tính điểm</h3>
-            <p>• <b>Tháng có HĐNK:</b> <code>[(Học tập × 2 + Nề nếp + Ngoại khóa) / 4] + Thưởng</code></p>
-            <p>• <b>Tháng không HĐNK:</b> <code>[(Học tập × 2 + Nề nếp) / 3] + Thưởng</code></p>
-            <p>• <b>Học kỳ:</b> Trung bình cộng các tháng trong kỳ (HK1: T09–T12; HK2: T01–T05).</p>
-            <p>• <b>Cả năm:</b> <code>[Điểm HK I + (Điểm HK II × 2)] / 3</code></p>
-            <p>• <b>Khống chế:</b> Sàn 0 điểm; Thưởng tối đa 10đ; Tổng điểm tháng tối đa 110đ.</p>
-          </div>
-          <div class="bg-amber-50/80 p-4 rounded-2xl border border-amber-100 space-y-2">
-            <h3 class="font-bold text-amber-900 text-sm"><i class="fa-solid fa-gavel mr-1.5"></i>2. Đồng hạng, Danh hiệu & Vi phạm cứng</h3>
-            <p>• <b>Đồng hạng:</b> Ưu tiên (1) Nề nếp → (2) Học tập → (3) Ngoại khóa.</p>
-            <p>• <b>Chào cờ:</b> Top 1–5 tuyên dương; Top 37–39 phê bình.</p>
-            <p>• <b>Danh hiệu năm:</b> 09 lớp Xuất sắc, 12 lớp Tiên tiến.</p>
-            <p>• <b>Vi phạm cứng (Mục C):</b> Cắt điểm thưởng tháng, hạ 1 bậc danh hiệu và tự động đôn lớp kế tiếp.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: QUẢN TRỊ NHẬP ĐIỂM, UPLOAD EXCEL & ĐỒNG BỘ -->
-    <section id="view-admin" class="hidden space-y-4">
-      <div id="adminLoginBox" class="max-w-md mx-auto card-3d p-6 sm:p-8 text-center space-y-4 mt-4">
-        <div class="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto text-2xl shadow-inner">
-          <i class="fa-solid fa-user-lock"></i>
-        </div>
-        <div>
-          <h2 class="text-lg font-black text-slate-900">ĐĂNG NHẬP QUẢN TRỊ VIÊN</h2>
-          <p class="text-xs text-slate-500 mt-1">Nhập mật khẩu quản trị để nhập điểm, tải lên file Excel các tháng trước hoặc xuất báo cáo.</p>
-        </div>
-        <input type="password" id="adminPassInput" onkeyup="if(event.key==='Enter') loginAdmin()" placeholder="Nhập mật khẩu quản trị..." class="w-full px-4 py-3 rounded-xl border-2 border-slate-200 text-center font-bold tracking-widest focus:outline-none focus:border-sky-500">
-        <button type="button" onclick="loginAdmin()" class="w-full btn-3d-blue py-3 text-sm">
-          <i class="fa-solid fa-key mr-1.5"></i> XÁC NHẬN MỞ KHÓA
-        </button>
-      </div>
-
-      <div id="adminPanel" class="hidden space-y-4">
-        <div class="card-3d p-4 bg-gradient-to-r from-slate-900 to-sky-950 text-white space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span class="text-[10px] uppercase tracking-wider bg-amber-500/20 text-amber-300 px-2.5 py-0.5 rounded-full font-bold">Chế độ Quản trị viên</span>
-              <h3 class="text-base font-black mt-1">QUẢN LÝ ĐIỂM <span id="adminMonthLabel" class="text-amber-400"></span></h3>
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5">
-              <input type="file" id="excelUploadInput" accept=".xlsx,.xls,.csv" onchange="handleExcelUpload(event)" class="hidden" />
-              <button type="button" onclick="document.getElementById('excelUploadInput').click()" class="bg-purple-600 hover:bg-purple-500 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow">
-                <i class="fa-solid fa-file-arrow-up"></i> Up file Excel
-              </button>
-              <button type="button" onclick="migrateLegacyFromSheet()" title="Chuyển dữ liệu từ các tab mẫu cũ trên Google Sheets vào tháng đang chọn" class="bg-teal-600 hover:bg-teal-500 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow">
-                <i class="fa-solid fa-database"></i> Nạp tab mẫu cũ
-              </button>
-              <button type="button" onclick="exportExcelFile()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5">
-                <i class="fa-solid fa-file-excel"></i> Xuất Excel
-              </button>
-              <button type="button" onclick="openPrintPreview()" class="bg-sky-600 hover:bg-sky-500 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5">
-                <i class="fa-solid fa-print"></i> PDF A4
-              </button>
-              <button type="button" onclick="logoutAdmin()" title="Đăng xuất" class="bg-white/10 hover:bg-rose-600 text-white px-3 py-2 rounded-xl text-xs font-bold">
-                <i class="fa-solid fa-right-from-bracket"></i>
-              </button>
-            </div>
-          </div>
-
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-white/15">
-            <label class="flex items-center gap-2.5 cursor-pointer bg-white/10 px-3.5 py-2 rounded-xl border border-white/15">
-              <input type="checkbox" id="toggleHDNK" checked onchange="recalcLocalAdmin()" class="w-4 h-4 accent-amber-400">
-              <span class="text-xs font-semibold">Tháng này có HĐ Ngoại khóa (Chia 4)</span>
-            </label>
-
-            <button type="button" onclick="saveAllToSheet()" class="btn-3d-amber px-5 py-2.5 text-xs sm:text-sm flex items-center justify-center gap-2">
-              <i class="fa-solid fa-cloud-arrow-up"></i> LƯU & CẬP NHẬT BẢNG XẾP HẠNG
-            </button>
-          </div>
-        </div>
-
-        <div class="relative">
-          <i class="fa-solid fa-filter text-slate-400 absolute left-3.5 top-3.5 text-xs"></i>
-          <input type="text" id="adminSearchInput" onkeyup="renderAdminCards()" placeholder="Lọc nhanh chi đoàn (VD: A1, B2, C14)..." class="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-2xl font-semibold shadow-sm focus:outline-none focus:border-sky-500">
-        </div>
-
-        <div id="adminCardsContainer" class="space-y-3"></div>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- MODAL -->
-  <div id="detailModal" class="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-3 sm:p-4">
-    <div class="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-        <h3 class="text-base sm:text-lg font-black text-slate-900" id="modalTitle">Chi tiết</h3>
-        <button type="button" onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
-      </div>
-      <div id="modalBody" class="space-y-3 text-sm"></div>
-    </div>
-  </div>
-
-  <!-- KHU VỰC IN A4 NGANG CHUẨN NGHỊ ĐỊNH 30/2020/NĐ-CP -->
-  <div id="print-area" class="hidden">
-    <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-      <div style="text-align: center; width: 42%;">
-        <div style="font-size: 11pt;">ĐOÀN PHƯỜNG BẠCH ĐẰNG</div>
-        <div style="font-size: 11pt; font-weight: bold;">BCH ĐOÀN TRƯỜNG THPT PHẠM NGŨ LÃO</div>
-        <div class="underline-2-3"></div>
-      </div>
-      <div style="text-align: center; width: 55%;">
-        <div style="font-size: 11pt; font-weight: bold;">ĐOÀN TNCS HỒ CHÍ MINH</div>
-        <div style="font-size: 10.5pt; font-style: italic; margin-top: 2px;" id="printDateText">Hải Phòng, ngày ... tháng ... năm 2026</div>
-      </div>
-    </div>
-
-    <div style="text-align: center; margin: 10px 0;">
-      <div style="font-size: 13pt; font-weight: bold;" id="printMainTitle">KẾT QUẢ THI ĐUA THÁNG 11/2026</div>
-      <div style="font-size: 10.5pt; font-style: italic;">(Căn cứ Quy định số 02-QĐ/ĐTN-THPT.PNL năm học 2026 - 2027)</div>
-    </div>
-
-    <table class="print-table">
-      <thead>
-        <tr>
-          <th rowspan="2">STT</th>
-          <th rowspan="2">Lớp</th>
-          <th colspan="2">Tuần 1</th>
-          <th colspan="2">Tuần 2</th>
-          <th colspan="2">Tuần 3</th>
-          <th colspan="2">Tuần 4</th>
-          <th colspan="2">Tuần 5</th>
-          <th colspan="3">Điểm Trung Bình</th>
-          <th rowspan="2">Điểm<br>thưởng</th>
-          <th rowspan="2">Tổng<br>hợp</th>
-          <th rowspan="2">Xếp<br>hạng</th>
-          <th rowspan="2">XT<br>T.Trước</th>
-          <th rowspan="2">Tăng<br>giảm</th>
-        </tr>
-        <tr>
-          <th>HT</th><th>NN</th>
-          <th>HT</th><th>NN</th>
-          <th>HT</th><th>NN</th>
-          <th>HT</th><th>NN</th>
-          <th>HT</th><th>NN</th>
-          <th>TBHT</th><th>TBNN</th><th>HĐNK</th>
-        </tr>
-      </thead>
-      <tbody id="printTableBody"></tbody>
-    </table>
-
-    <div style="display: flex; justify-content: space-between; margin-top: 16px; page-break-inside: avoid;">
-      <div style="width: 45%; text-align: center;">
-        <div style="font-weight: bold;">XÁC NHẬN CỦA BAN GIÁM HIỆU</div>
-      </div>
-      <div style="width: 45%; text-align: center;">
-        <div style="font-weight: bold;">TM. BCH ĐOÀN TRƯỜNG<br>BÍ THƯ</div>
-        <div style="margin-top: 50px; font-weight: bold;">Đoàn Thanh Tùng</div>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    const API_URL = "https://script.google.com/macros/s/AKfycbwKhdxtZJp-2DfWThvpPA5HOC4OySsGvhV7rPqR7MXY66SEsdThgDukZJhst1jTdmjK/exec";
-
-    let currentData = null;
-    let isAdminLoggedIn = false;
-    let adminPassword = "";
-    let currentBlockFilter = "ALL";
-    let pendingLogs = [];
-    let expandedCardIdx = null;
-
-    window.onload = () => {
-      fetchMonthData("T11_2026");
-    };
-
-    function showLoader(text = "Đang đồng bộ dữ liệu...") {
-      document.getElementById("loaderText").innerText = text;
-      document.getElementById("loader").classList.remove("hidden");
-      document.getElementById("loader").classList.add("flex");
-    }
-
-    function hideLoader() {
-      document.getElementById("loader").classList.add("hidden");
-      document.getElementById("loader").classList.remove("flex");
-    }
-
-    function switchTab(tabName) {
-      ["ranking", "summary", "rules", "admin"].forEach(t => {
-        document.getElementById(`view-${t}`).classList.add("hidden");
-        const btn = document.getElementById(`tab-${t}`);
-        btn.classList.remove("active");
-        btn.classList.add("text-slate-600");
-      });
-      document.getElementById(`view-${tabName}`).classList.remove("hidden");
-      const activeBtn = document.getElementById(`tab-${tabName}`);
-      activeBtn.classList.add("active");
-      activeBtn.classList.remove("text-slate-600");
-
-      if (tabName === "summary") loadSummary("YEAR");
-    }
-
-    function handleMonthChange() {
-      const m = document.getElementById("monthSelector").value;
-      fetchMonthData(m);
-    }
-
-    async function fetchMonthData(month) {
-      showLoader(`Đang tải dữ liệu ${month.replace("_", "/")}...`);
-      try {
-        const res = await fetch(`${API_URL}?action=getMonth&month=${month}`);
-        const json = await res.json();
-        if (json.status === "success") {
-          currentData = json.data;
-          renderAllViews();
-        } else {
-          alert("Lỗi: " + json.message);
-        }
-      } catch (e) {
-        alert("Không thể kết nối máy chủ Google Apps Script!");
-      }
-      hideLoader();
-    }
-
-    function renderAllViews() {
-      if (!currentData) return;
-      document.getElementById("adminMonthLabel").innerText = currentData.month.replace("_", "/");
-      document.getElementById("toggleHDNK").checked = currentData.hasExtracurricular;
-
-      document.getElementById("formulaBadge").innerHTML = currentData.hasExtracurricular
-        ? `<i class="fa-solid fa-calculator text-sky-600"></i><span>Công thức: <b>[(HT×2 + NN + HĐNK)/4] + Thưởng</b></span>`
-        : `<i class="fa-solid fa-calculator text-amber-600"></i><span>Không HĐNK: <b>[(HT×2 + NN)/3] + Thưởng</b></span>`;
-
-      renderPodium();
-      renderRankingTable();
-      if (isAdminLoggedIn) renderAdminCards();
-    }
-
-    function parseVNNumber(val) {
-      if (val === "" || val === null || val === undefined) return "";
-      if (typeof val === "number") return Math.round(val * 100) / 100;
-      const num = parseFloat(String(val).replace(",", ".").trim());
-      return isNaN(num) ? "" : Math.round(num * 100) / 100;
-    }
-
-    function handleExcelUpload(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        try {
-          const data = new Uint8Array(e.target.result);
-          const workbook = XLSX.read(data, { type: "array" });
-          const sheetNames = workbook.SheetNames;
-          let importedCount = 0;
-
-          const firstSheetRows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetNames[0]]);
-          if (firstSheetRows.length > 0 && ("Chi đoàn" in firstSheetRows[0]) && ("NN Tuần 1" in firstSheetRows[0])) {
-            firstSheetRows.forEach(row => {
-              const cls = String(row["Chi đoàn"] || "").trim().toUpperCase();
-              const rec = currentData.records.find(r => r.lop === cls);
-              if (rec) {
-                rec.htWeeks = [
-                  parseVNNumber(row["HT Tuần 1"]),
-                  parseVNNumber(row["HT Tuần 2"]),
-                  parseVNNumber(row["HT Tuần 3"]),
-                  parseVNNumber(row["HT Tuần 4"]),
-                  parseVNNumber(row["HT Tuần 5"])
-                ];
-                rec.nnWeeks = [
-                  parseVNNumber(row["NN Tuần 1"]),
-                  parseVNNumber(row["NN Tuần 2"]),
-                  parseVNNumber(row["NN Tuần 3"]),
-                  parseVNNumber(row["NN Tuần 4"]),
-                  parseVNNumber(row["NN Tuần 5"])
-                ];
-                rec.ghiChuNN = row["Ghi chú"] || "";
-                rec.hdnkTru = Number(parseVNNumber(row["Trừ/ĐC HĐNK"])) || 0;
-                rec.loiHDNK = row["Ghi chú HĐNK"] || "";
-                rec.diemThuong = Number(parseVNNumber(row["Điểm thưởng"])) || 0;
-                rec.chiTietThuong = row["Chi tiết thưởng"] || "";
-                rec.viPhamCung = String(row["Vi phạm cứng Mục C"] || "").toUpperCase() === "CÓ";
-                rec.ghiChuViPham = row["Ghi chú VP Mục C"] || "";
-                importedCount++;
-              }
-            });
-          } else {
-            const findSheet = (kw) => {
-              const found = sheetNames.find(n => n.toLowerCase().includes(kw.toLowerCase()));
-              return found ? XLSX.utils.sheet_to_json(workbook.Sheets[found], { header: 1 }) : [];
-            };
-
-            const nnRows = findSheet("ne nep");
-            const htRows = findSheet("hoc tap");
-            const hdnkRows = findSheet("hđnk").length ? findSheet("hđnk") : findSheet("hdnk");
-            const thuongRows = findSheet("điểm thưởng").length ? findSheet("điểm thưởng") : findSheet("diem thuong");
-            const thRows = findSheet("tong hop");
-
-            const mapNN = {}, mapHT = {}, mapHDNK = {}, mapThuong = {}, mapPrevR = {};
-
-            nnRows.forEach(r => {
-              const cls = String(r[1] || "").trim().toUpperCase();
-              if (cls && /^(A|B|C)\d+/.test(cls)) {
-                mapNN[cls] = [parseVNNumber(r[8]), parseVNNumber(r[15]), parseVNNumber(r[22]), parseVNNumber(r[29]), parseVNNumber(r[36])];
-              }
-            });
-
-            htRows.forEach(r => {
-              const cls = String(r[1] || "").trim().toUpperCase();
-              if (cls && /^(A|B|C)\d+/.test(cls)) {
-                mapHT[cls] = [parseVNNumber(r[4]), parseVNNumber(r[7]), parseVNNumber(r[10]), parseVNNumber(r[13]), parseVNNumber(r[16])];
-              }
-            });
-
-            hdnkRows.forEach(r => {
-              const cls = String(r[0] || "").trim().toUpperCase();
-              if (cls && /^(A|B|C)\d+/.test(cls)) {
-                mapHDNK[cls] = { tru: Number(parseVNNumber(r[1])) || 0, loi: String(r[2] || "").trim() };
-              }
-            });
-
-            thuongRows.forEach(r => {
-              const cls = String(r[1] || "").trim().toUpperCase();
-              if (cls && /^(A|B|C)\d+/.test(cls)) {
-                mapThuong[cls] = { chiTiet: String(r[7] || "").trim(), diem: Number(parseVNNumber(r[9])) || 0 };
-              }
-            });
-
-            thRows.forEach(r => {
-              const cls = String(r[1] || "").trim().toUpperCase();
-              if (cls && /^(A|B|C)\d+/.test(cls)) {
-                if (r[18] && !isNaN(r[18])) mapPrevR[cls] = Number(r[18]);
-                if (!mapHT[cls] && (r[2] !== undefined || r[4] !== undefined)) {
-                  mapHT[cls] = [parseVNNumber(r[2]), parseVNNumber(r[4]), parseVNNumber(r[6]), parseVNNumber(r[8]), parseVNNumber(r[10])];
-                }
-                if (!mapNN[cls] && (r[3] !== undefined || r[5] !== undefined)) {
-                  mapNN[cls] = [parseVNNumber(r[3]), parseVNNumber(r[5]), parseVNNumber(r[7]), parseVNNumber(r[9]), parseVNNumber(r[11])];
-                }
-                if (!mapThuong[cls] && r[15] !== undefined && r[15] !== "") {
-                  mapThuong[cls] = { diem: Number(parseVNNumber(r[15])) || 0, chiTiet: "" };
-                }
-              }
-            });
-
-            currentData.records.forEach(rec => {
-              const cls = rec.lop;
-              if (mapNN[cls] || mapHT[cls] || mapThuong[cls] || mapHDNK[cls]) {
-                if (mapNN[cls]) rec.nnWeeks = mapNN[cls];
-                if (mapHT[cls]) rec.htWeeks = mapHT[cls];
-                if (mapHDNK[cls]) {
-                  rec.hdnkTru = mapHDNK[cls].tru;
-                  rec.loiHDNK = mapHDNK[cls].loi;
-                }
-                if (mapThuong[cls]) {
-                  rec.diemThuong = mapThuong[cls].diem;
-                  rec.chiTietThuong = mapThuong[cls].chiTiet;
-                }
-                if (mapPrevR[cls]) rec.xtThangTruoc = mapPrevR[cls];
-                importedCount++;
-              }
-            });
-          }
-
-          event.target.value = "";
-          if (importedCount === 0) {
-            alert("⚠️ Không nhận diện được dữ liệu lớp (A1..C14) trong file Excel này.");
-            return;
-          }
-
-          recalcLocalAdmin();
-          renderAdminCards();
-          alert(`✅ Đã đọc thành công dữ liệu của ${importedCount}/39 chi đoàn từ file Excel!\nHãy bấm "LƯU & CẬP NHẬT BẢNG XẾP HẠNG" để lưu lên Google Sheets.`);
-        } catch (err) {
-          alert("Lỗi khi đọc file Excel: " + err.message);
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    }
-
-    async function migrateLegacyFromSheet() {
-      const mLabel = currentData.month.replace("_", "/");
-      if (!confirm(`Hệ thống sẽ tự động lấy số liệu từ các tab mẫu cũ ('ne nep', 'hoc tap', 'HĐNK', 'Điểm thưởng') nạp vào ${mLabel}. Tiếp tục?`)) return;
-
-      showLoader(`Đang chuyển dữ liệu mẫu cũ vào ${mLabel}...`);
-      try {
-        const res = await fetch(API_URL, {
-          method: "POST",
-          body: JSON.stringify({
-            action: "migrateLegacy",
-            password: adminPassword,
-            month: currentData.month
-          })
-        });
-        const json = await res.json();
-        if (json.status === "success") {
-          currentData = json.data;
-          renderAllViews();
-          alert(`✅ Đã nạp xong toàn bộ số liệu ${mLabel} từ các sheet mẫu cũ!`);
-        } else {
-          alert("Lỗi: " + json.message);
-        }
-      } catch (e) {
-        alert("Lỗi kết nối khi nạp dữ liệu mẫu cũ!");
-      }
-      hideLoader();
-    }
-
-    function renderPodium() {
-      const sorted = [...currentData.records].sort((a, b) => a.xepHang - b.xepHang);
-      const top3 = [sorted[1], sorted[0], sorted[2]];
-      const styles = [
-        { cls: "podium-2 order-2 md:order-1", badge: "HẠNG NHÌ", icon: "🥈", color: "text-slate-600", h: "md:h-40" },
-        { cls: "podium-1 order-1 md:order-2", badge: "QUÁN QUÂN THÁNG", icon: "👑", color: "text-amber-600", h: "md:h-48" },
-        { cls: "podium-3 order-3 md:order-3", badge: "HẠNG BA", icon: "🥉", color: "text-orange-700", h: "md:h-36" }
+  // Map dữ liệu theo tên lớp
+  const mapNN = {};
+  for (let i = 4; i < nnData.length; i++) {
+    const cls = String(nnData[i][1] || "").trim().toUpperCase();
+    if (cls) {
+      // Cột I(8): TB T1, P(15): TB T2, W(22): TB T3, AD(29): TB T4, AK(36): TB T5
+      mapNN[cls] = [
+        parseVNNum(nnData[i][8]),
+        parseVNNum(nnData[i][15]),
+        parseVNNum(nnData[i][22]),
+        parseVNNum(nnData[i][29]),
+        parseVNNum(nnData[i][36])
       ];
-
-      let html = "";
-      top3.forEach((item, idx) => {
-        if (!item) return;
-        const st = styles[idx];
-        html += `
-          <div onclick="showClassDetail('${item.lop}')" class="card-3d ${st.cls} ${st.h} p-4 flex flex-col justify-between cursor-pointer">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/90 ${st.color}">${st.badge}</span>
-              <span class="text-xl sm:text-2xl">${st.icon}</span>
-            </div>
-            <div class="my-1.5">
-              <div class="text-2xl sm:text-3xl font-black text-slate-900">Chi đoàn ${item.lop}</div>
-              <div class="text-[11px] font-semibold text-slate-600">Khối ${item.khoi} • HT: ${item.tbHT.toFixed(1)} | NN: ${item.tbNN.toFixed(1)}</div>
-            </div>
-            <div class="flex items-center justify-between border-t border-black/10 pt-1.5">
-              <span class="text-xs font-bold text-slate-700">Tổng điểm:</span>
-              <span class="text-lg sm:text-xl font-black ${st.color}">${item.tongDiem.toFixed(2)} đ</span>
-            </div>
-          </div>
-        `;
-      });
-      document.getElementById("podiumContainer").innerHTML = html;
     }
+  }
 
-    function setBlockFilter(khoi, btnEl) {
-      currentBlockFilter = khoi;
-      document.querySelectorAll(".block-filter").forEach(btn => {
-        btn.classList.remove("bg-sky-600", "text-white");
-        btn.classList.add("bg-slate-100", "text-slate-600");
-      });
-      if (btnEl) {
-        btnEl.classList.remove("bg-slate-100", "text-slate-600");
-        btnEl.classList.add("bg-sky-600", "text-white");
-      }
-      renderRankingTable();
+  const mapHT = {};
+  for (let i = 3; i < htData.length; i++) {
+    const cls = String(htData[i][1] || "").trim().toUpperCase();
+    if (cls) {
+      // Cột E(4): TB T1, H(7): TB T2, K(10): TB T3, N(13): TB T4, Q(16): TB T5
+      mapHT[cls] = [
+        parseVNNum(htData[i][4]),
+        parseVNNum(htData[i][7]),
+        parseVNNum(htData[i][10]),
+        parseVNNum(htData[i][13]),
+        parseVNNum(htData[i][16])
+      ];
     }
+  }
 
-    function renderRankingTable() {
-      const keyword = document.getElementById("searchClassInput").value.trim().toUpperCase();
-      let list = [...currentData.records].sort((a, b) => a.xepHang - b.xepHang);
+  const mapHDNK = {};
+  for (let i = 3; i < hdnkData.length; i++) {
+    const cls = String(hdnkData[i][0] || "").trim().toUpperCase();
+    if (cls) {
+      mapHDNK[cls] = {
+        tru: Number(parseVNNum(hdnkData[i][1])) || 0,
+        loi: String(hdnkData[i][2] || "").trim()
+      };
+    }
+  }
 
-      if (currentBlockFilter !== "ALL") list = list.filter(x => x.khoi === currentBlockFilter);
-      if (keyword) list = list.filter(x => x.lop.includes(keyword));
+  const mapThuong = {};
+  for (let i = 5; i < thuongData.length; i++) {
+    const cls = String(thuongData[i][1] || "").trim().toUpperCase();
+    if (cls) {
+      mapThuong[cls] = {
+        chiTiet: String(thuongData[i][7] || "").trim(),
+        diem: Number(parseVNNum(thuongData[i][9])) || 0
+      };
+    }
+  }
 
-      let html = "";
-      list.forEach(r => {
-        let rankBadge = `<span class="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-slate-100 text-slate-700 font-bold inline-flex items-center justify-center text-xs">${r.xepHang}</span>`;
-        let rowBg = "hover:bg-sky-50/50";
+  const mapPrevRank = {};
+  for (let i = 4; i < thData.length; i++) {
+    const cls = String(thData[i][1] || "").trim().toUpperCase();
+    if (cls && thData[i][18]) {
+      mapPrevRank[cls] = Number(thData[i][18]) || "-";
+    }
+  }
 
-        if (r.xepHang <= 5) {
-          rankBadge = `<span class="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-emerald-500 text-white font-black inline-flex items-center justify-center text-xs shadow-sm">${r.xepHang}</span>`;
-          rowBg = "bg-emerald-50/30 hover:bg-emerald-50/70";
-        } else if (r.xepHang >= 37) {
-          rankBadge = `<span class="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-rose-500 text-white font-black inline-flex items-center justify-center text-xs shadow-sm">${r.xepHang}</span>`;
-          rowBg = "bg-rose-50/30 hover:bg-rose-50/70";
+  // Ghi dữ liệu vào sheet tháng chuẩn
+  for (let idx = 0; idx < CLASSES.length; idx++) {
+    const cls = CLASSES[idx];
+    const rIdx = idx + 2;
+
+    const htW = mapHT[cls] || [100, 100, 100, 100, ""];
+    const nnW = mapNN[cls] || [100, 100, 100, 100, ""];
+    const hdnk = mapHDNK[cls] || { tru: 0, loi: "" };
+    const thuong = mapThuong[cls] || { diem: 0, chiTiet: "" };
+    const prevR = mapPrevRank[cls] || "-";
+
+    const htValid = htW.filter(v => v !== "" && !isNaN(v)).map(Number);
+    const tbHT = htValid.length ? round2(htValid.reduce((a, b) => a + b, 0) / htValid.length) : 100;
+
+    const nnValid = nnW.filter(v => v !== "" && !isNaN(v)).map(Number);
+    const tbNN = nnValid.length ? round2(nnValid.reduce((a, b) => a + b, 0) / nnValid.length) : 100;
+
+    const diemHDNK = Math.max(0, round2(100 - hdnk.tru));
+
+    const rowVals = [
+      htW[0], htW[1], htW[2], htW[3], htW[4], tbHT,
+      nnW[0], nnW[1], nnW[2], nnW[3], nnW[4], tbNN,
+      "",
+      hdnk.tru, diemHDNK, hdnk.loi,
+      thuong.diem, thuong.chiTiet,
+      false, "",
+      true
+    ];
+    targetSheet.getRange(rIdx, 4, 1, rowVals.length).setValues([rowVals]);
+    if (prevR !== "-") {
+      targetSheet.getRange(rIdx, 27).setValue(prevR);
+    }
+  }
+
+  // Tính lại tổng điểm & xếp hạng chuẩn QĐ 02
+  const refreshed = getMonthData(targetMonth);
+  refreshed.records.forEach(rec => {
+    targetSheet.getRange(rec.rowIdx, 25, 1, 4).setValues([[
+      rec.tongDiem, rec.xepHang, rec.xtThangTruoc, rec.tangGiam
+    ]]);
+  });
+
+  return refreshed;
+}
+
+function parseVNNum(val) {
+  if (val === "" || val === null || val === undefined) return "";
+  if (typeof val === "number") return round2(val);
+  const cleaned = String(val).replace(",", ".").trim();
+  const num = parseFloat(cleaned);
+  return isNaN(num) ? "" : round2(num);
+}
+
+function getOrCreateMonthSheet(monthName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(monthName);
+  if (!sheet) {
+    sheet = ss.insertSheet(monthName);
+    const headers = [
+      "STT", "Lớp", "Khối",
+      "HT_T1", "HT_T2", "HT_T3", "HT_T4", "HT_T5", "TB_HT",
+      "NN_T1", "NN_T2", "NN_T3", "NN_T4", "NN_T5", "TB_NN",
+      "Ghi_Chu_NN",
+      "HDNK_Tru", "Diem_HDNK", "Loi_HDNK",
+      "Diem_Thuong", "Chi_Tiet_Thuong",
+      "Vi_Pham_Cung", "Ghi_Chu_Vi_Pham",
+      "Co_HDNK", "Tong_Diem", "Xep_Hang", "XT_Thang_Truoc", "Tang_Giam"
+    ];
+    sheet.getRange(1, 1, 1, headers.length)
+      .setValues([headers])
+      .setFontWeight("bold")
+      .setBackground("#0f5132")
+      .setFontColor("#ffffff");
+
+    const rows = CLASSES.map((cls, idx) => {
+      const khoi = cls.startsWith("A") ? "12" : (cls.startsWith("B") ? "11" : "10");
+      return [
+        idx + 1, cls, khoi,
+        100, 100, 100, 100, "", 100,
+        100, 100, 100, 100, "", 100,
+        "",
+        0, 100, "",
+        0, "",
+        false, "",
+        true, 100, idx + 1, "-", 0
+      ];
+    });
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getMonthData(monthName) {
+  const sheet = getOrCreateMonthSheet(monthName);
+  const data = sheet.getDataRange().getValues();
+  const hasHDNK = data[1] && data[1][23] !== false && data[1][23] !== "FALSE";
+  const prevRankMap = getPreviousMonthRanks(monthName);
+
+  let records = [];
+  for (let i = 1; i < data.length; i++) {
+    const r = data[i];
+    if (!r[1]) continue;
+
+    const htWeeks = [r[3], r[4], r[5], r[6], r[7]].map(v => (v === "" || v === null || isNaN(v)) ? "" : Math.max(0, Number(v)));
+    const htValid = htWeeks.filter(v => v !== "");
+    const tbHT = htValid.length ? round2(htValid.reduce((a, b) => a + b, 0) / htValid.length) : 100;
+
+    const nnWeeks = [r[9], r[10], r[11], r[12], r[13]].map(v => (v === "" || v === null || isNaN(v)) ? "" : Math.max(0, Number(v)));
+    const nnValid = nnWeeks.filter(v => v !== "");
+    const tbNN = nnValid.length ? round2(nnValid.reduce((a, b) => a + b, 0) / nnValid.length) : 100;
+
+    const hdnkTru = Number(r[16]) || 0;
+    const diemHDNK = Math.max(0, round2(100 - hdnkTru));
+
+    const viPhamCung = r[21] === true || r[21] === "TRUE";
+    const rawThuong = Math.min(10, Math.max(0, Number(r[19]) || 0));
+    const diemThuong = viPhamCung ? 0 : rawThuong;
+
+    const baseScore = hasHDNK
+      ? ((tbHT * 2 + tbNN + diemHDNK) / 4)
+      : ((tbHT * 2 + tbNN) / 3);
+
+    const tongDiem = Math.min(110, round2(baseScore + diemThuong));
+    const storedPrevRank = (r[26] && r[26] !== "-") ? Number(r[26]) : null;
+    const prevR = prevRankMap[String(r[1])] || storedPrevRank;
+
+    records.push({
+      rowIdx: i + 1,
+      stt: r[0],
+      lop: String(r[1]),
+      khoi: String(r[2]),
+      htWeeks: htWeeks,
+      tbHT: tbHT,
+      nnWeeks: nnWeeks,
+      tbNN: tbNN,
+      ghiChuNN: r[15] || "",
+      hdnkTru: hdnkTru,
+      diemHDNK: diemHDNK,
+      loiHDNK: r[18] || "",
+      diemThuong: diemThuong,
+      chiTietThuong: r[20] || "",
+      viPhamCung: viPhamCung,
+      ghiChuViPham: r[22] || "",
+      tongDiem: tongDiem,
+      _prevRank: prevR
+    });
+  }
+
+  const sorted = [...records].sort((a, b) => {
+    if (b.tongDiem !== a.tongDiem) return b.tongDiem - a.tongDiem;
+    if (b.tbNN !== a.tbNN) return b.tbNN - a.tbNN;
+    if (b.tbHT !== a.tbHT) return b.tbHT - a.tbHT;
+    return b.diemHDNK - a.diemHDNK;
+  });
+
+  let currentRank = 1;
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0) {
+      const prev = sorted[i - 1];
+      const curr = sorted[i];
+      const isTie = (
+        curr.tongDiem === prev.tongDiem &&
+        curr.tbNN === prev.tbNN &&
+        curr.tbHT === prev.tbHT &&
+        curr.diemHDNK === prev.diemHDNK
+      );
+      if (!isTie) currentRank = i + 1;
+    }
+    sorted[i].xepHang = currentRank;
+    const prevR = sorted[i]._prevRank;
+    sorted[i].xtThangTruoc = prevR || "-";
+    sorted[i].tangGiam = prevR ? (prevR - currentRank) : 0;
+  }
+
+  const rankLookup = {};
+  sorted.forEach(item => { rankLookup[item.lop] = item; });
+  records = records.map(item => rankLookup[item.lop]);
+
+  return {
+    month: monthName,
+    hasExtracurricular: hasHDNK,
+    records: records
+  };
+}
+
+function saveMonthData(monthName, hasExtracurricular, records, newLogs) {
+  const sheet = getOrCreateMonthSheet(monthName);
+
+  records.forEach(rec => {
+    const rIdx = rec.rowIdx;
+    const htW = rec.htWeeks || [100, 100, 100, 100, ""];
+    const nnW = rec.nnWeeks || [100, 100, 100, 100, ""];
+
+    const htValid = htW.filter(v => v !== "" && v !== null && !isNaN(v)).map(Number);
+    const tbHT = htValid.length ? round2(htValid.reduce((a, b) => a + b, 0) / htValid.length) : 100;
+
+    const nnValid = nnW.filter(v => v !== "" && v !== null && !isNaN(v)).map(Number);
+    const tbNN = nnValid.length ? round2(nnValid.reduce((a, b) => a + b, 0) / nnValid.length) : 100;
+
+    const hdnkTru = Number(rec.hdnkTru) || 0;
+    const diemHDNK = Math.max(0, round2(100 - hdnkTru));
+    const viPhamCung = Boolean(rec.viPhamCung);
+    const diemThuong = viPhamCung ? 0 : Math.min(10, Math.max(0, Number(rec.diemThuong) || 0));
+
+    const rowVals = [
+      htW[0], htW[1], htW[2], htW[3], htW[4], tbHT,
+      nnW[0], nnW[1], nnW[2], nnW[3], nnW[4], tbNN,
+      rec.ghiChuNN || "",
+      hdnkTru, diemHDNK, rec.loiHDNK || "",
+      diemThuong, rec.chiTietThuong || "",
+      viPhamCung, rec.ghiChuViPham || "",
+      Boolean(hasExtracurricular)
+    ];
+    sheet.getRange(rIdx, 4, 1, rowVals.length).setValues([rowVals]);
+    if (rec.xtThangTruoc && rec.xtThangTruoc !== "-") {
+      sheet.getRange(rIdx, 27).setValue(Number(rec.xtThangTruoc));
+    }
+  });
+
+  const refreshed = getMonthData(monthName);
+  refreshed.records.forEach(rec => {
+    sheet.getRange(rec.rowIdx, 25, 1, 4).setValues([[
+      rec.tongDiem, rec.xepHang, rec.xtThangTruoc, rec.tangGiam
+    ]]);
+  });
+
+  if (newLogs && newLogs.length > 0) {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let logSheet = ss.getSheetByName("Nhat_Ky_Dieu_Chinh");
+    if (!logSheet) {
+      logSheet = ss.insertSheet("Nhat_Ky_Dieu_Chinh");
+      logSheet.appendRow(["Thời gian", "Tháng", "Tuần", "Lớp", "Mục", "Nội dung", "Mức điều chỉnh"]);
+    }
+    const now = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm");
+    newLogs.forEach(l => {
+      logSheet.appendRow([now, monthName, l.time || "", l.lop, l.category, l.detail, l.delta]);
+    });
+  }
+
+  return refreshed;
+}
+
+function getPreviousMonthRanks(monthName) {
+  const idx = SCHOOL_MONTHS.indexOf(monthName);
+  if (idx <= 0) return {};
+  const prevMonth = SCHOOL_MONTHS[idx - 1];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const prevSheet = ss.getSheetByName(prevMonth);
+  if (!prevSheet) return {};
+
+  const data = prevSheet.getDataRange().getValues();
+  const map = {};
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][1] && data[i][25]) {
+      map[String(data[i][1])] = Number(data[i][25]);
+    }
+  }
+  return map;
+}
+
+function getTermSummary(term) {
+  const hk1Months = ["T09_2026", "T10_2026", "T11_2026", "T12_2026"];
+  const hk2Months = ["T01_2027", "T02_2027", "T03_2027", "T04_2027", "T05_2027"];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  function calcAvg(mList) {
+    const validSheets = mList.map(m => ss.getSheetByName(m)).filter(s => s !== null);
+    const res = {};
+    CLASSES.forEach(c => {
+      res[c] = { sum: 0, count: 0, hardViolation: false, nnSum: 0, htSum: 0, hdnkSum: 0 };
+    });
+
+    validSheets.forEach(sh => {
+      const vals = sh.getDataRange().getValues();
+      for (let i = 1; i < vals.length; i++) {
+        const cls = String(vals[i][1] || "");
+        const score = Number(vals[i][24]);
+        if (cls && res[cls] && !isNaN(score) && score > 0) {
+          res[cls].sum += score;
+          res[cls].htSum += Number(vals[i][8]) || 100;
+          res[cls].nnSum += Number(vals[i][14]) || 100;
+          res[cls].hdnkSum += Number(vals[i][17]) || 100;
+          res[cls].count += 1;
+          if (vals[i][21] === true || vals[i][21] === "TRUE") {
+            res[cls].hardViolation = true;
+          }
         }
-
-        let deltaHtml = `<span class="text-slate-400 text-xs">—</span>`;
-        if (r.tangGiam > 0) deltaHtml = `<span class="text-emerald-600 font-bold text-xs">+${r.tangGiam}</span>`;
-        else if (r.tangGiam < 0) deltaHtml = `<span class="text-rose-600 font-bold text-xs">${r.tangGiam}</span>`;
-
-        html += `
-          <tr class="${rowBg} transition cursor-pointer" onclick="showClassDetail('${r.lop}')">
-            <td class="py-2.5 px-2 sm:px-3 text-center">${rankBadge}</td>
-            <td class="py-2.5 px-2 sm:px-3 font-black text-slate-900">
-              ${r.lop}
-              ${r.viPhamCung ? `<span class="ml-1 text-[9px] bg-rose-600 text-white px-1.5 py-0.5 rounded font-bold">VP</span>` : ""}
-            </td>
-            <td class="py-2.5 px-2 text-center font-semibold text-slate-700">${r.tbHT.toFixed(1)}</td>
-            <td class="py-2.5 px-2 text-center font-semibold text-slate-700">${r.tbNN.toFixed(1)}</td>
-            <td class="py-2.5 px-2 text-center font-semibold text-slate-700 hidden sm:table-cell">${currentData.hasExtracurricular ? r.diemHDNK.toFixed(0) : "-"}</td>
-            <td class="py-2.5 px-2 text-center font-bold text-amber-600">${r.diemThuong > 0 ? "+" + r.diemThuong : "-"}</td>
-            <td class="py-2.5 px-2 sm:px-3 text-center font-black text-sky-800 bg-sky-50/60">${r.tongDiem.toFixed(2)}</td>
-            <td class="py-2.5 px-2 text-center">${deltaHtml}</td>
-          </tr>
-        `;
-      });
-      document.getElementById("rankingTableBody").innerHTML = html;
-    }
-
-    function showClassDetail(lop) {
-      const r = currentData.records.find(x => x.lop === lop);
-      if (!r) return;
-      document.getElementById("modalTitle").innerText = `CHI ĐOÀN ${r.lop} (${currentData.month.replace("_", "/")})`;
-      document.getElementById("modalBody").innerHTML = `
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="bg-sky-50 p-3 rounded-2xl">
-            <div class="text-[11px] text-slate-500">Xếp hạng</div>
-            <div class="text-xl font-black text-sky-700">#${r.xepHang}/39</div>
-          </div>
-          <div class="bg-amber-50 p-3 rounded-2xl">
-            <div class="text-[11px] text-slate-500">Tổng điểm</div>
-            <div class="text-xl font-black text-amber-600">${r.tongDiem.toFixed(2)}</div>
-          </div>
-          <div class="bg-emerald-50 p-3 rounded-2xl">
-            <div class="text-[11px] text-slate-500">Điểm thưởng</div>
-            <div class="text-xl font-black text-emerald-600">+${r.diemThuong}</div>
-          </div>
-        </div>
-        <div class="bg-slate-50 p-4 rounded-2xl space-y-2 text-xs leading-relaxed">
-          <p><b>• Học tập các tuần:</b> ${r.htWeeks.filter(x=>x!=="").join(" | ")} → <b>TB: ${r.tbHT}</b></p>
-          <p><b>• Nề nếp các tuần:</b> ${r.nnWeeks.filter(x=>x!=="").join(" | ")} → <b>TB: ${r.tbNN}</b></p>
-          ${r.ghiChuNN ? `<p class="bg-white p-2 rounded-lg border border-slate-200"><b>📝 Ghi chú Nề nếp/HT:</b> ${r.ghiChuNN}</p>` : ""}
-          <p><b>• Hoạt động ngoại khóa:</b> Trừ/ĐC ${r.hdnkTru}đ → <b>Điểm: ${r.diemHDNK}đ</b> ${r.loiHDNK ? `(${r.loiHDNK})` : ""}</p>
-          <p><b>• Thành tích khen thưởng:</b> ${r.chiTietThuong || "Không có"}</p>
-          ${r.viPhamCung ? `<p class="text-rose-600 font-bold bg-rose-50 p-2 rounded-lg border border-rose-200">⚠️ Vi phạm cứng Mục C: ${r.ghiChuViPham || "Đã khóa điểm thưởng & hạ bậc danh hiệu"}</p>` : ""}
-        </div>
-      `;
-      document.getElementById("detailModal").classList.remove("hidden");
-      document.getElementById("detailModal").classList.add("flex");
-    }
-
-    function closeModal() {
-      document.getElementById("detailModal").classList.add("hidden");
-      document.getElementById("detailModal").classList.remove("flex");
-    }
-
-    async function loginAdmin() {
-      const pass = document.getElementById("adminPassInput").value;
-      if (!pass) return alert("Vui lòng nhập mật khẩu quản trị!");
-
-      showLoader("Đang xác thực quyền quản trị...");
-      try {
-        const res = await fetch(API_URL, {
-          method: "POST",
-          body: JSON.stringify({ action: "verify", password: pass })
-        });
-        const json = await res.json();
-        if (json.status === "success") unlockAdminUI(pass);
-        else alert(json.message);
-      } catch (e) {
-        alert("Lỗi kết nối xác thực!");
       }
-      hideLoader();
+    });
+    return res;
+  }
+
+  const hk1Data = calcAvg(hk1Months);
+  const hk2Data = calcAvg(hk2Months);
+
+  let summaryList = CLASSES.map(cls => {
+    const khoi = cls.startsWith("A") ? "12" : (cls.startsWith("B") ? "11" : "10");
+    const avg1 = hk1Data[cls].count ? round2(hk1Data[cls].sum / hk1Data[cls].count) : 0;
+    const avg2 = hk2Data[cls].count ? round2(hk2Data[cls].sum / hk2Data[cls].count) : 0;
+
+    let finalScore = 0;
+    if (term === "HK1") finalScore = avg1;
+    else if (term === "HK2") finalScore = avg2;
+    else {
+      if (avg1 > 0 && avg2 > 0) finalScore = round2((avg1 + avg2 * 2) / 3);
+      else finalScore = avg1 || avg2;
     }
 
-    function unlockAdminUI(pass) {
-      isAdminLoggedIn = true;
-      adminPassword = pass;
-      document.getElementById("adminLoginBox").classList.add("hidden");
-      document.getElementById("adminPanel").classList.remove("hidden");
-      const toolbar = document.getElementById("adminExportToolbar");
-      toolbar.classList.remove("hidden");
-      toolbar.classList.add("flex");
-      document.getElementById("adminTabLabel").innerText = "Quản Trị (Đã mở)";
-      renderAdminCards();
+    const totalCount = Math.max(1, hk1Data[cls].count + hk2Data[cls].count);
+    const hasHardViolation = (term === "HK1") ? hk1Data[cls].hardViolation :
+                             (term === "HK2") ? hk2Data[cls].hardViolation :
+                             (hk1Data[cls].hardViolation || hk2Data[cls].hardViolation);
+
+    return {
+      lop: cls,
+      khoi: khoi,
+      diemHK1: avg1,
+      diemHK2: avg2,
+      tongDiem: finalScore,
+      tbNN: round2((hk1Data[cls].nnSum + hk2Data[cls].nnSum) / totalCount),
+      tbHT: round2((hk1Data[cls].htSum + hk2Data[cls].htSum) / totalCount),
+      tbHDNK: round2((hk1Data[cls].hdnkSum + hk2Data[cls].hdnkSum) / totalCount),
+      viPhamCung: hasHardViolation
+    };
+  });
+
+  summaryList.sort((a, b) => {
+    if (b.tongDiem !== a.tongDiem) return b.tongDiem - a.tongDiem;
+    if (b.tbNN !== a.tbNN) return b.tbNN - a.tbNN;
+    if (b.tbHT !== a.tbHT) return b.tbHT - a.tbHT;
+    return b.tbHDNK - a.tbHDNK;
+  });
+
+  let xsCount = 0;
+  let ttCount = 0;
+  summaryList.forEach((item, index) => {
+    item.xepHang = index + 1;
+    if (item.tongDiem === 0) {
+      item.danhHieu = "Chưa có dữ liệu";
+      return;
     }
-
-    function logoutAdmin() {
-      isAdminLoggedIn = false;
-      adminPassword = "";
-      document.getElementById("adminPassInput").value = "";
-      document.getElementById("adminLoginBox").classList.remove("hidden");
-      document.getElementById("adminPanel").classList.add("hidden");
-      const toolbar = document.getElementById("adminExportToolbar");
-      toolbar.classList.add("hidden");
-      toolbar.classList.remove("flex");
-      document.getElementById("adminTabLabel").innerText = "Quản Trị";
-      switchTab("ranking");
-    }
-
-    function toggleAccordionCard(idx) {
-      expandedCardIdx = (expandedCardIdx === idx) ? null : idx;
-      renderAdminCards();
-    }
-
-    function renderAdminCards() {
-      const filter = (document.getElementById("adminSearchInput")?.value || "").trim().toUpperCase();
-      let html = "";
-
-      currentData.records.forEach((r, idx) => {
-        if (filter && !r.lop.includes(filter)) return;
-        const isOpen = expandedCardIdx === idx;
-
-        html += `
-          <div class="card-3d overflow-hidden border ${isOpen ? 'border-sky-400 ring-2 ring-sky-200' : 'border-slate-200/80'}">
-            <div onclick="toggleAccordionCard(${idx})" class="p-3.5 sm:p-4 flex items-center justify-between cursor-pointer bg-white/75 hover:bg-sky-50/50 transition">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-slate-900 text-white font-black flex items-center justify-center text-sm shadow">
-                  ${r.lop}
-                </div>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="font-bold text-slate-800 text-sm">Chi đoàn ${r.lop}</span>
-                    ${r.viPhamCung ? `<span class="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded-full font-bold">VP Mục C</span>` : ""}
-                  </div>
-                  <div class="text-[11px] text-slate-500">
-                    NN: <b>${r.tbNN.toFixed(1)}</b> • HT: <b>${r.tbHT.toFixed(1)}</b> • HĐNK: <b>${r.diemHDNK}</b> • Thưởng: <b class="text-amber-600">+${r.diemThuong}</b>
-                  </div>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-3">
-                <div class="text-right">
-                  <div class="text-[10px] text-slate-400 font-bold uppercase">Tổng điểm</div>
-                  <div class="text-base sm:text-lg font-black text-sky-700" id="card-total-${idx}">${r.tongDiem.toFixed(2)}</div>
-                </div>
-                <i class="fa-solid fa-chevron-down text-slate-400 transition-transform ${isOpen ? 'rotate-180 text-sky-600' : ''}"></i>
-              </div>
-            </div>
-
-            <div class="${isOpen ? 'block' : 'hidden'} p-4 bg-slate-50/95 border-t border-slate-200/80 space-y-4">
-              <div class="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2.5">
-                <div class="flex items-center justify-between">
-                  <label class="text-xs font-black text-emerald-900 uppercase">1. Nề nếp (Mặc định 100 — Điều chỉnh trực tiếp)</label>
-                  <span class="text-xs font-extrabold text-emerald-700">TB: ${r.tbNN.toFixed(2)}</span>
-                </div>
-                <div class="grid grid-cols-5 gap-1.5">
-                  ${[0,1,2,3,4].map(w => `
-                    <div class="bg-slate-50 p-1.5 rounded-xl border border-slate-200 text-center">
-                      <span class="text-[10px] font-bold text-slate-500 block mb-1">Tuần ${w+1}</span>
-                      <input type="number" step="0.5" min="0" max="110" value="${r.nnWeeks[w]}"
-                        onchange="updateAdminField(${idx}, 'nn', ${w}, this.value)"
-                        class="w-full py-1.5 px-1 bg-white border border-slate-300 rounded-lg text-center font-black text-slate-900 focus:border-emerald-500 focus:outline-none">
-                      <div class="flex items-center justify-center gap-1 mt-1.5">
-                        <button type="button" onclick="adjustScore(${idx}, 'nn', ${w}, -1)" class="flex-1 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 font-black text-[11px]">-1</button>
-                        <button type="button" onclick="adjustScore(${idx}, 'nn', ${w}, 1)" class="flex-1 py-1 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-700 font-black text-[11px]">+1</button>
-                      </div>
-                    </div>
-                  `).join("")}
-                </div>
-                <input type="text" value="${r.ghiChuNN || ''}"
-                  onchange="updateAdminField(${idx}, 'noteNN', 0, this.value)"
-                  placeholder="Text box ghi chú nề nếp / học tập (nếu có)..."
-                  class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:border-emerald-500 focus:outline-none">
-              </div>
-
-              <div class="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2.5">
-                <div class="flex items-center justify-between">
-                  <label class="text-xs font-black text-sky-900 uppercase">2. Học tập (Mặc định 100 — Hệ số 2)</label>
-                  <button type="button" onclick="openStudyCalcModal(${idx})" class="text-[11px] font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 rounded-lg border border-sky-200">
-                    <i class="fa-solid fa-calculator"></i> Tính từ số tiết
-                  </button>
-                </div>
-                <div class="grid grid-cols-5 gap-1.5">
-                  ${[0,1,2,3,4].map(w => `
-                    <div class="bg-slate-50 p-1.5 rounded-xl border border-slate-200 text-center">
-                      <span class="text-[10px] font-bold text-slate-500 block mb-1">Tuần ${w+1}</span>
-                      <input type="number" step="0.1" min="0" max="110" value="${r.htWeeks[w]}"
-                        onchange="updateAdminField(${idx}, 'ht', ${w}, this.value)"
-                        class="w-full py-1.5 px-1 bg-white border border-slate-300 rounded-lg text-center font-black text-slate-900 focus:border-sky-500 focus:outline-none">
-                      <div class="flex items-center justify-center gap-1 mt-1.5">
-                        <button type="button" onclick="adjustScore(${idx}, 'ht', ${w}, -1)" class="flex-1 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 font-black text-[11px]">-1</button>
-                        <button type="button" onclick="adjustScore(${idx}, 'ht', ${w}, 1)" class="flex-1 py-1 rounded bg-sky-100 hover:bg-sky-200 text-sky-700 font-black text-[11px]">+1</button>
-                      </div>
-                    </div>
-                  `).join("")}
-                </div>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div class="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-                  <div class="flex items-center justify-between">
-                    <label class="text-xs font-black text-purple-900 uppercase">3. HĐ Ngoại khóa</label>
-                    <span class="text-xs font-black text-purple-700">Điểm: ${r.diemHDNK}</span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <span class="text-xs text-slate-500 whitespace-nowrap">Trừ / ĐC:</span>
-                    <input type="number" step="0.5" value="${r.hdnkTru}"
-                      onchange="updateAdminField(${idx}, 'hdnk', 0, this.value)"
-                      class="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-rose-600 focus:outline-none">
-                  </div>
-                  <input type="text" value="${r.loiHDNK || ''}"
-                    onchange="updateAdminField(${idx}, 'loiHDNK', 0, this.value)"
-                    placeholder="Text box ghi chú HĐNK..."
-                    class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none">
-                </div>
-
-                <div class="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-2">
-                  <div class="flex items-center justify-between">
-                    <label class="text-xs font-black text-amber-800 uppercase">4. Điểm Thưởng (Max 10)</label>
-                    <span class="text-xs font-black text-emerald-700">+${r.diemThuong}đ</span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <span class="text-xs text-slate-500 whitespace-nowrap">Điểm cộng:</span>
-                    <input type="number" step="0.5" min="0" max="10" value="${r.diemThuong}"
-                      onchange="updateAdminField(${idx}, 'thuong', 0, this.value)"
-                      class="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-emerald-600 focus:outline-none">
-                  </div>
-                  <input type="text" value="${r.chiTietThuong || ''}"
-                    onchange="updateAdminField(${idx}, 'chiTietThuong', 0, this.value)"
-                    placeholder="Text box nội dung khen thưởng..."
-                    class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none">
-                </div>
-              </div>
-
-              <div class="bg-rose-50/80 p-3 rounded-2xl border border-rose-200 space-y-2">
-                <label class="flex items-center gap-2.5 cursor-pointer">
-                  <input type="checkbox" ${r.viPhamCung ? "checked" : ""}
-                    onchange="updateAdminField(${idx}, 'vpcung', 0, this.checked)"
-                    class="w-5 h-5 accent-rose-600">
-                  <span class="text-xs font-black text-rose-800 uppercase">Vi phạm cứng Mục C (Cắt thưởng & Hạ bậc danh hiệu)</span>
-                </label>
-                <input type="text" value="${r.ghiChuViPham || ''}"
-                  onchange="updateAdminField(${idx}, 'ghiChuViPham', 0, this.value)"
-                  placeholder="Text box nội dung vi phạm cứng Mục C (nếu có)..."
-                  class="w-full px-3 py-2 bg-white border border-rose-200 rounded-xl text-xs font-medium text-rose-900 focus:outline-none">
-              </div>
-            </div>
-          </div>
-        `;
-      });
-
-      document.getElementById("adminCardsContainer").innerHTML = html;
-    }
-
-    function adjustScore(idx, type, weekIdx, delta) {
-      const r = currentData.records[idx];
-      const arr = type === "nn" ? r.nnWeeks : r.htWeeks;
-      const currentVal = (arr[weekIdx] === "" || arr[weekIdx] === null || isNaN(arr[weekIdx])) ? 100 : Number(arr[weekIdx]);
-      arr[weekIdx] = Math.max(0, Math.round((currentVal + delta) * 100) / 100);
-      recalcLocalAdmin();
-      renderAdminCards();
-    }
-
-    function updateAdminField(idx, type, weekIdx, val) {
-      const r = currentData.records[idx];
-      if (type === "ht") r.htWeeks[weekIdx] = val === "" ? "" : Math.max(0, Number(val));
-      if (type === "nn") r.nnWeeks[weekIdx] = val === "" ? "" : Math.max(0, Number(val));
-      if (type === "noteNN") r.ghiChuNN = val;
-      if (type === "hdnk") r.hdnkTru = Number(val) || 0;
-      if (type === "loiHDNK") r.loiHDNK = val;
-      if (type === "thuong") r.diemThuong = Math.min(10, Math.max(0, Number(val) || 0));
-      if (type === "chiTietThuong") r.chiTietThuong = val;
-      if (type === "vpcung") r.viPhamCung = Boolean(val);
-      if (type === "ghiChuViPham") r.ghiChuViPham = val;
-      recalcLocalAdmin();
-    }
-
-    function recalcLocalAdmin() {
-      const hasHDNK = document.getElementById("toggleHDNK").checked;
-      currentData.hasExtracurricular = hasHDNK;
-
-      currentData.records.forEach((r, idx) => {
-        const htValid = r.htWeeks.filter(v => v !== "" && v !== null && !isNaN(v)).map(Number);
-        r.tbHT = htValid.length ? Math.round((htValid.reduce((a, b) => a + b, 0) / htValid.length) * 100) / 100 : 100;
-
-        const nnValid = r.nnWeeks.filter(v => v !== "" && v !== null && !isNaN(v)).map(Number);
-        r.tbNN = nnValid.length ? Math.round((nnValid.reduce((a, b) => a + b, 0) / nnValid.length) * 100) / 100 : 100;
-
-        r.diemHDNK = Math.max(0, Math.round((100 - (Number(r.hdnkTru) || 0)) * 100) / 100);
-        const effThuong = r.viPhamCung ? 0 : Math.min(10, Math.max(0, Number(r.diemThuong) || 0));
-        const base = hasHDNK ? (r.tbHT * 2 + r.tbNN + r.diemHDNK) / 4 : (r.tbHT * 2 + r.tbNN) / 3;
-        r.tongDiem = Math.min(110, Math.round((base + effThuong) * 100) / 100);
-
-        const el = document.getElementById(`card-total-${idx}`);
-        if (el) el.innerText = r.tongDiem.toFixed(2);
-      });
-    }
-
-    function openStudyCalcModal(idx) {
-      const r = currentData.records[idx];
-      document.getElementById("modalTitle").innerText = `TÍNH ĐIỂM HỌC TẬP - LỚP ${r.lop}`;
-      document.getElementById("modalBody").innerHTML = `
-        <p class="text-xs text-slate-600">Công thức QĐ 02: <b>(Tổng điểm các tiết / Tổng số tiết) × 10</b></p>
-        <div class="space-y-3">
-          <div>
-            <label class="text-xs font-bold block mb-1">Chọn tuần áp dụng:</label>
-            <select id="calcWeekIdx" class="w-full p-2.5 border rounded-xl font-bold">
-              <option value="0">Tuần 1</option><option value="1">Tuần 2</option>
-              <option value="2">Tuần 3</option><option value="3">Tuần 4</option><option value="4">Tuần 5</option>
-            </select>
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="text-xs font-bold block mb-1">Tổng điểm tiết học:</label>
-              <input type="number" id="calcTotalPts" value="300" class="w-full p-2.5 border rounded-xl font-bold">
-            </div>
-            <div>
-              <label class="text-xs font-bold block mb-1">Tổng số tiết:</label>
-              <input type="number" id="calcTotalPeriods" value="30" class="w-full p-2.5 border rounded-xl font-bold">
-            </div>
-          </div>
-          <button type="button" onclick="applyStudyCalc(${idx})" class="w-full btn-3d-blue py-3 text-sm">ÁP DỤNG ĐIỂM HỌC TẬP</button>
-        </div>
-      `;
-      document.getElementById("detailModal").classList.remove("hidden");
-      document.getElementById("detailModal").classList.add("flex");
-    }
-
-    function applyStudyCalc(idx) {
-      const wIdx = Number(document.getElementById("calcWeekIdx").value);
-      const pts = Number(document.getElementById("calcTotalPts").value);
-      const periods = Number(document.getElementById("calcTotalPeriods").value);
-      if (!periods || periods <= 0) return alert("Số tiết phải lớn hơn 0!");
-      currentData.records[idx].htWeeks[wIdx] = Math.max(0, Math.round(((pts / periods) * 10) * 10) / 10);
-      recalcLocalAdmin();
-      renderAdminCards();
-      closeModal();
-    }
-
-    async function saveAllToSheet() {
-      showLoader("Đang lưu điểm & xếp hạng lên Google Sheets...");
-      try {
-        const res = await fetch(API_URL, {
-          method: "POST",
-          body: JSON.stringify({
-            action: "saveData",
-            password: adminPassword,
-            month: currentData.month,
-            hasExtracurricular: currentData.hasExtracurricular,
-            records: currentData.records,
-            logs: pendingLogs
-          })
-        });
-        const json = await res.json();
-        if (json.status === "success") {
-          currentData = json.data;
-          pendingLogs = [];
-          renderAllViews();
-          alert("✅ Đã lưu và đồng bộ Bảng xếp hạng thành công!");
-        } else {
-          alert("Lỗi: " + json.message);
-        }
-      } catch (e) {
-        alert("Lỗi khi lưu dữ liệu!");
+    if (xsCount < 9) {
+      if (!item.viPhamCung) {
+        item.danhHieu = "Tập thể lớp Xuất sắc";
+        xsCount++;
+      } else {
+        item.danhHieu = "Tập thể lớp Tiên tiến (Hạ bậc do VP)";
+        ttCount++;
       }
-      hideLoader();
-    }
-
-    function exportExcelFile() {
-      if (!isAdminLoggedIn) return alert("Chỉ Quản trị viên mới có quyền xuất file Excel!");
-      const rows = currentData.records.map((r, i) => ({
-        "STT": i + 1,
-        "Chi đoàn": r.lop,
-        "Khối": r.khoi,
-        "HT Tuần 1": r.htWeeks[0], "HT Tuần 2": r.htWeeks[1], "HT Tuần 3": r.htWeeks[2], "HT Tuần 4": r.htWeeks[3], "HT Tuần 5": r.htWeeks[4],
-        "TB Học tập": r.tbHT,
-        "NN Tuần 1": r.nnWeeks[0], "NN Tuần 2": r.nnWeeks[1], "NN Tuần 3": r.nnWeeks[2], "NN Tuần 4": r.nnWeeks[3], "NN Tuần 5": r.nnWeeks[4],
-        "TB Nề nếp": r.tbNN,
-        "Ghi chú": r.ghiChuNN,
-        "Trừ/ĐC HĐNK": r.hdnkTru,
-        "Điểm HĐNK": r.diemHDNK,
-        "Ghi chú HĐNK": r.loiHDNK,
-        "Điểm thưởng": r.diemThuong,
-        "Chi tiết thưởng": r.chiTietThuong,
-        "Vi phạm cứng Mục C": r.viPhamCung ? "CÓ" : "Không",
-        "Ghi chú VP Mục C": r.ghiChuViPham,
-        "TỔNG ĐIỂM": r.tongDiem,
-        "XẾP HẠNG": r.xepHang,
-        "XT Tháng trước": r.xtThangTruoc,
-        "Tăng/Giảm": r.tangGiam
-      }));
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, currentData.month);
-      XLSX.writeFile(wb, `Thi_Dua_Chi_Doan_2026_2027_${currentData.month}.xlsx`);
-    }
-
-    function openPrintPreview() {
-      if (!isAdminLoggedIn) return alert("Chỉ Quản trị viên mới có quyền xuất PDF!");
-      const mText = currentData.month.replace("T", "THÁNG ").replace("_", "/");
-      document.getElementById("printMainTitle").innerText = `KẾT QUẢ THI ĐUA ${mText}`;
-      const now = new Date();
-      document.getElementById("printDateText").innerText = `Hải Phòng, ngày ${now.getDate()} tháng ${now.getMonth() + 1} năm ${now.getFullYear()}`;
-
-      let html = "";
-      currentData.records.forEach((r, i) => {
-        const tg = r.tangGiam > 0 ? `+${r.tangGiam}` : (r.tangGiam < 0 ? r.tangGiam : "0");
-        html += `
-          <tr>
-            <td>${i + 1}</td>
-            <td style="font-weight:bold;">${r.lop}</td>
-            <td>${r.htWeeks[0] || ""}</td><td>${r.nnWeeks[0] || ""}</td>
-            <td>${r.htWeeks[1] || ""}</td><td>${r.nnWeeks[1] || ""}</td>
-            <td>${r.htWeeks[2] || ""}</td><td>${r.nnWeeks[2] || ""}</td>
-            <td>${r.htWeeks[3] || ""}</td><td>${r.nnWeeks[3] || ""}</td>
-            <td>${r.htWeeks[4] || ""}</td><td>${r.nnWeeks[4] || ""}</td>
-            <td>${r.tbHT.toFixed(1)}</td>
-            <td>${r.tbNN.toFixed(1)}</td>
-            <td>${currentData.hasExtracurricular ? r.diemHDNK.toFixed(1) : "-"}</td>
-            <td>${r.diemThuong || ""}</td>
-            <td style="font-weight:bold;">${r.tongDiem.toFixed(2)}</td>
-            <td style="font-weight:bold;">${r.xepHang}</td>
-            <td>${r.xtThangTruoc}</td>
-            <td>${tg}</td>
-          </tr>
-        `;
-      });
-      document.getElementById("printTableBody").innerHTML = html;
-      window.print();
-    }
-
-    async function loadSummary(term) {
-      document.querySelectorAll(".sum-btn").forEach(b => {
-        b.classList.remove("bg-sky-600", "text-white");
-        b.classList.add("bg-slate-100", "text-slate-700");
-      });
-      document.getElementById(`btn-${term}`).classList.add("bg-sky-600", "text-white");
-      document.getElementById(`btn-${term}`).classList.remove("bg-slate-100", "text-slate-700");
-
-      showLoader("Đang tổng hợp và xét đôn hạng danh hiệu...");
-      try {
-        const res = await fetch(`${API_URL}?action=getSummary&term=${term}`);
-        const json = await res.json();
-        if (json.status === "success") {
-          let html = "";
-          json.data.forEach(r => {
-            let badgeCls = "bg-slate-100 text-slate-700";
-            if (r.danhHieu.includes("Xuất sắc")) badgeCls = "bg-amber-100 text-amber-800 border border-amber-300 font-black";
-            else if (r.danhHieu.includes("Tiên tiến")) badgeCls = "bg-sky-100 text-sky-800 border border-sky-300 font-bold";
-            else if (r.danhHieu.includes("Hạ bậc")) badgeCls = "bg-rose-100 text-rose-700 font-bold";
-
-            html += `
-              <tr class="hover:bg-slate-50">
-                <td class="py-2.5 px-2.5 text-center font-bold">${r.xepHang}</td>
-                <td class="py-2.5 px-2.5 font-black text-slate-900">${r.lop}</td>
-                <td class="py-2.5 px-2 text-center">${r.diemHK1 || "-"}</td>
-                <td class="py-2.5 px-2 text-center">${r.diemHK2 || "-"}</td>
-                <td class="py-2.5 px-2.5 text-center font-black text-sky-800 bg-sky-50/50">${r.tongDiem || "-"}</td>
-                <td class="py-2.5 px-3"><span class="px-2.5 py-1 rounded-full text-[11px] ${badgeCls}">${r.danhHieu}</span></td>
-              </tr>
-            `;
-          });
-          document.getElementById("summaryTableBody").innerHTML = html;
-        }
-      } catch (e) {
-        alert("Lỗi tải dữ liệu tổng kết!");
+    } else if (ttCount < 12) {
+      if (!item.viPhamCung) {
+        item.danhHieu = "Tập thể lớp Tiên tiến";
+        ttCount++;
+      } else {
+        item.danhHieu = "Hoàn thành nhiệm vụ (Hạ bậc do VP)";
       }
-      hideLoader();
+    } else {
+      item.danhHieu = "Hoàn thành nhiệm vụ";
     }
-  </script>
-</body>
-</html>
+  });
+
+  return summaryList;
+}
+
+function round2(num) {
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
